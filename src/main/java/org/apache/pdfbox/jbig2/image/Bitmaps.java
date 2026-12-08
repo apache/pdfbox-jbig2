@@ -534,179 +534,86 @@ public class Bitmaps
     public static void blit(Bitmap src, Bitmap dst, int x, int y,
             CombinationOperator combinationOperator)
     {
-
-        int startLine = 0;
-        int srcStartIdx = 0;
-        int srcEndIdx = (src.getRowStride() - 1);
-        int x1 = x;
-        int y1 = y;
-
-        // Ignore those parts of the source bitmap which would be placed outside the target bitmap.
-        if (x < 0)
+        // the source pixels that land in the destination, as a half-open range on each axis
+        final int srcX0 = Math.max(0, -x);
+        final int srcX1 = (int) Math.min(src.getWidth(), (long) dst.getWidth() - x);
+        final int srcY0 = Math.max(0, -y);
+        final int srcY1 = (int) Math.min(src.getHeight(), (long) dst.getHeight() - y);
+        if (srcX0 >= srcX1 || srcY0 >= srcY1)
         {
-            srcStartIdx = -x;
-            x = 0;
-        }
-        else if (x + src.getWidth() > dst.getWidth())
-        {
-            srcEndIdx -= (src.getWidth() + x - dst.getWidth());
-        }
-
-        if (y < 0)
-        {
-            startLine = -y;
-            y = 0;
-            srcStartIdx += src.getRowStride();
-            srcEndIdx += src.getRowStride();
-        }
-        else if (y + src.getHeight() > dst.getHeight())
-        {
-            startLine = src.getHeight() + y - dst.getHeight();
-        }
-
-        final int shiftVal1 = x & 0x07;
-        final int shiftVal2 = 8 - shiftVal1;
-
-        final int padding = src.getWidth() & 0x07;
-        final int toShift = shiftVal2 - padding;
-
-        if ((shiftVal1 != 0 || padding != 0) && 
-            !(x1 == 0 && src.getWidth() >= dst.getWidth()))
-        {
-            // PDFBOX-6156: do it the hard way until the other methods are fixed
-            // Test your fix with the "bitmap-composite-and-xnor*.jbig2" files of the serenity project
-            // not needed if both have the same size (or if src larger) and x starts at 0 
-            // but needed if start or end not at byte boundary
-            blitByPixel(src, dst, x1, y1, combinationOperator);
             return;
         }
+        // where they land
+        final int dstX0 = x + srcX0;
+        final int dstX1 = x + srcX1;
+        final int firstByte = dstX0 >> 3;
+        final int lastByte = (dstX1 - 1) >> 3;
+        // destination byte b takes source pixels from 8 * b - x: byte firstSrcByte onwards, shifted by bitShift
+        final int firstSrcByte = Math.floorDiv(firstByte * 8 - x, 8);
+        final int bitShift = Math.floorMod(-x, 8);
+        // only the pixels in range change: the edges of the first and last bytes are masked
+        final int firstMask = 0xff >> (dstX0 & 7);
+        final int lastMask = (0xff << (7 - ((dstX1 - 1) & 7))) & 0xff;
 
-        final boolean useShift = (shiftVal2 & 0x07) != 0;
-        final boolean specialCase = src.getWidth() <= ((srcEndIdx - srcStartIdx) << 3) + shiftVal2;
+        final byte[] srcBytes = src.getByteArray();
+        final byte[] dstBytes = dst.getByteArray();
+        final int srcStride = src.getRowStride();
+        final int dstStride = dst.getRowStride();
 
-        final int dstStartIdx = dst.getByteIndex(x, y);
-
-        final int lastLine = Math.min(src.getHeight(), startLine + dst.getHeight());
-
-        if (!useShift)
+        for (int srcY = srcY0; srcY < srcY1; srcY++)
         {
-            blitUnshifted(src, dst, startLine, lastLine, dstStartIdx, srcStartIdx, srcEndIdx,
-                    combinationOperator);
-        }
-        else if (specialCase)
-        {
-            blitSpecialShifted(src, dst, startLine, lastLine, dstStartIdx, srcStartIdx, srcEndIdx,
-                    toShift, shiftVal1, shiftVal2, combinationOperator);
-        }
-        else
-        {
-            blitShifted(src, dst, startLine, lastLine, dstStartIdx, srcStartIdx, srcEndIdx, toShift,
-                    shiftVal1, shiftVal2, combinationOperator, padding);
-        }
-    }
-
-    private static void blitUnshifted(Bitmap src, Bitmap dst, int startLine, int lastLine,
-            int dstStartIdx, int srcStartIdx, int srcEndIdx, CombinationOperator op)
-    {
-        final int length = srcEndIdx - srcStartIdx + 1; // srcEndIdx is inclusive 
-        int srcStartOffset = srcStartIdx;
-        int dstStartOffset = dstStartIdx;
-        for ( int lines = lastLine - startLine; lines > 0; lines-- ) 
-        {
-            int srcIdx = srcStartOffset;
-            int dstIdx = dstStartOffset;
-            int count = length;
-            // Go through the bytes in a line of the Symbol
-            switch (op) 
+            final int srcRow = srcY * srcStride;
+            final int dstRow = (y + srcY) * dstStride;
+            int srcByte = firstSrcByte;
+            for (int b = firstByte; b <= lastByte; b++, srcByte++)
             {
-                case OR:   
-                case AND:  
-                case XOR:  
-                case XNOR: 
-                    while ( count-- > 0 ) 
-                    {
-                        dst.setByte(dstIdx, combineBytes(src.getByte(srcIdx++), dst.getByte(dstIdx++), op));
-                    }
+                // eight source pixels through a 16-bit window; bytes outside the row are 0, and masked off anyway
+                int high = srcByte >= 0 && srcByte < srcStride ? srcBytes[srcRow + srcByte] & 0xff : 0;
+                int low = bitShift != 0 && srcByte + 1 >= 0 && srcByte + 1 < srcStride
+                        ? srcBytes[srcRow + srcByte + 1] & 0xff : 0;
+                int value = ((high << 8 | low) >> (8 - bitShift)) & 0xff;
+
+                int mask = 0xff;
+                if (b == firstByte)
+                {
+                    mask &= firstMask;
+                }
+                if (b == lastByte)
+                {
+                    mask &= lastMask;
+                }
+                int index = dstRow + b;
+                int old = dstBytes[index] & 0xff;
+                int combined;
+                switch (combinationOperator)
+                {
+                case OR:
+                    combined = old | value;
+                    break;
+                case AND:
+                    combined = old & value;
+                    break;
+                case XOR:
+                    combined = old ^ value;
+                    break;
+                case XNOR:
+                    combined = ~(old ^ value);
                     break;
                 case REPLACE:
-                    Bitmap.arraycopy(src, srcIdx, dst, dstIdx, count);
-                    break;
                 default:
+                    combined = value;
                     break;
-            }
-            srcStartOffset += src.getRowStride();
-            dstStartOffset += dst.getRowStride();
-        }
-    }
-
-    private static void blitSpecialShifted(Bitmap src, Bitmap dst, int startLine, int lastLine,
-            int dstStartIdx, int srcStartIdx, int srcEndIdx, int toShift, int shiftVal1,
-            int shiftVal2, CombinationOperator op)
-    {
-
-        for (int dstLine = startLine; dstLine < lastLine; dstLine++, dstStartIdx += dst
-                .getRowStride(), srcStartIdx += src.getRowStride(), srcEndIdx += src.getRowStride())
-        {
-            short register = 0;
-            int dstIdx = dstStartIdx;
-
-            // Go through the bytes in a line of the Symbol
-            for (int srcIdx = srcStartIdx; srcIdx <= srcEndIdx; srcIdx++)
-            {
-                byte oldByte = dst.getByte(dstIdx);
-                register = (short) ((register | src.getByte(srcIdx) & 0xff) << shiftVal2);
-                byte newByte = (byte) (register >> 8);
-
-                if (srcIdx == srcEndIdx)
-                {
-                    newByte = unpad(toShift, newByte);
                 }
-
-                dst.setByte(dstIdx++, Bitmaps.combineBytes(oldByte, newByte, op));
-                register <<= shiftVal1;
+                dstBytes[index] = (byte) ((old & ~mask) | (combined & mask));
             }
         }
     }
 
-    private static void blitShifted(Bitmap src, Bitmap dst, int startLine, int lastLine,
-            int dstStartIdx, int srcStartIdx, int srcEndIdx, int toShift, int shiftVal1,
-            int shiftVal2, CombinationOperator op, int padding)
-    {
-
-        for (int dstLine = startLine; dstLine < lastLine; dstLine++, dstStartIdx += dst
-                .getRowStride(), srcStartIdx += src.getRowStride(), srcEndIdx += src.getRowStride())
-        {
-            short register = 0;
-            int dstIdx = dstStartIdx;
-
-            // Go through the bytes in a line of the symbol
-            for (int srcIdx = srcStartIdx; srcIdx <= srcEndIdx; srcIdx++)
-            {
-                byte oldByte = dst.getByte(dstIdx);
-                register = (short) ((register | src.getByte(srcIdx) & 0xff) << shiftVal2);
-
-                byte newByte = (byte) (register >> 8);
-                dst.setByte(dstIdx++, Bitmaps.combineBytes(oldByte, newByte, op));
-
-                register <<= shiftVal1;
-
-                if (srcIdx == srcEndIdx)
-                {
-                    newByte = (byte) (register >> (8 - shiftVal2));
-
-                    if (padding != 0)
-                    {
-                        newByte = unpad(8 + toShift, newByte);
-                    }
-
-                    oldByte = dst.getByte(dstIdx);
-                    dst.setByte(dstIdx, Bitmaps.combineBytes(oldByte, newByte, op));
-                }
-            }
-        }
-    }
-
-    private static void blitByPixel(Bitmap src, Bitmap dst, int xDstOffset, int yDstOffset,
+    /**
+     * Pixel by pixel {@link #blit}: slow, but each pixel combined on its own. The reference the tests compare
+     * {@link #blit} with.
+     */
+    static void blitByPixel(Bitmap src, Bitmap dst, int xDstOffset, int yDstOffset,
             CombinationOperator combinationOperator)
     {
         for (int y = 0; y < src.getHeight() && yDstOffset + y < dst.getHeight(); ++y)

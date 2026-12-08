@@ -17,6 +17,7 @@
 
 package org.apache.pdfbox.jbig2.image;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assume.assumeTrue;
 
@@ -25,6 +26,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Random;
 
 import javax.imageio.stream.ImageInputStream;
 import javax.imageio.stream.MemoryCacheImageInputStream;
@@ -84,4 +86,56 @@ public class BitmapsBlitTest
         assertEquals(src, dstRegionBitmap);
     }
 
+
+    /**
+     * PDFBOX-6403: blit() matches the pixel by pixel reference for every combination operator, at every bit offset,
+     * overlapping each edge of the destination or not at all, whatever the padding bits of either bitmap hold.
+     */
+    @Test
+    public void blitMatchesPixelByPixel()
+    {
+        Random random = new Random(6156);
+        for (int run = 0; run < 20000; run++)
+        {
+            Bitmap src = randomBitmap(random, 1 + random.nextInt(40), 1 + random.nextInt(6));
+            Bitmap dst = randomBitmap(random, 1 + random.nextInt(48), 1 + random.nextInt(8));
+            int x = random.nextInt(dst.getWidth() + src.getWidth() + 16) - src.getWidth() - 8;
+            int y = random.nextInt(dst.getHeight() + src.getHeight() + 4) - src.getHeight() - 2;
+            CombinationOperator op = CombinationOperator.values()[random.nextInt(5)];
+
+            Bitmap expected = copy(dst);
+            Bitmaps.blitByPixel(src, expected, x, y, op);
+            Bitmaps.blit(src, dst, x, y, op);
+            assertArrayEquals(op + " " + src.getWidth() + "x" + src.getHeight() + " onto " + dst.getWidth() + "x"
+                    + dst.getHeight() + " at " + x + "," + y, expected.getByteArray(), dst.getByteArray());
+        }
+    }
+
+    /**
+     * PDFBOX-6403: clipped at a negative, byte-aligned x, the old unshifted path skipped -x bytes of the source
+     * rather than -x pixels, and drew nothing here.
+     */
+    @Test
+    public void blitClipsANegativeAlignedX()
+    {
+        Bitmap src = new Bitmap(32, 1);
+        System.arraycopy(new byte[] { 0x11, 0x22, 0x33, 0x44 }, 0, src.getByteArray(), 0, 4);
+        Bitmap dst = new Bitmap(16, 1);
+        Bitmaps.blit(src, dst, -8, 0, CombinationOperator.OR);
+        assertArrayEquals(new byte[] { 0x22, 0x33 }, dst.getByteArray());
+    }
+
+    private static Bitmap randomBitmap(Random random, int width, int height)
+    {
+        Bitmap bitmap = new Bitmap(width, height);
+        random.nextBytes(bitmap.getByteArray());
+        return bitmap;
+    }
+
+    private static Bitmap copy(Bitmap bitmap)
+    {
+        Bitmap copy = new Bitmap(bitmap.getWidth(), bitmap.getHeight());
+        System.arraycopy(bitmap.getByteArray(), 0, copy.getByteArray(), 0, bitmap.getByteArray().length);
+        return copy;
+    }
 }
