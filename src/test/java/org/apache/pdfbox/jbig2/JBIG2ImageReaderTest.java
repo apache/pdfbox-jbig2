@@ -26,6 +26,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 
+import javax.imageio.ImageIO;
 import javax.imageio.ImageReadParam;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
@@ -36,6 +37,35 @@ import org.junit.Test;
 
 public class JBIG2ImageReaderTest
 {
+
+    /**
+     * PDFBOX-6401: the page bitmap is the image read() returns, a set bit black.
+     */
+    @Test
+    public void testReadBitmap() throws IOException
+    {
+        try (ImageInputStream imageInputStream = ImageIO.createImageInputStream(
+                getClass().getResourceAsStream("/images/20123110001.jb2")))
+        {
+            JBIG2ImageReader imageReader = new JBIG2ImageReader(new JBIG2ImageReaderSpi());
+            imageReader.setInput(imageInputStream);
+            Bitmap bitmap = imageReader.readBitmap(0);
+            BufferedImage image = imageReader.read(0);
+            Assert.assertEquals(image.getWidth(), bitmap.getWidth());
+            Assert.assertEquals(image.getHeight(), bitmap.getHeight());
+            int black = 0;
+            for (int y = 0; y < bitmap.getHeight(); y++)
+            {
+                for (int x = 0; x < bitmap.getWidth(); x++)
+                {
+                    boolean set = (bitmap.getByteArray()[y * bitmap.getRowStride() + (x >> 3)] & (0x80 >> (x & 7))) != 0;
+                    Assert.assertEquals("at " + x + "," + y, set, (image.getRGB(x, y) & 0xFFFFFF) == 0);
+                    black += set ? 1 : 0;
+                }
+            }
+            Assert.assertTrue(black > 0);
+        }
+    }
 
     @Test
     public void testGetDefaultReadParams() throws Exception

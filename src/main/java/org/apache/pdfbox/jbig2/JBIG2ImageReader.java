@@ -164,6 +164,25 @@ public class JBIG2ImageReader extends ImageReader
             param = getDefaultReadParam(imageIndex);
         }
 
+        return Bitmaps.asBufferedImage(readBitmap(imageIndex), param, FilterType.Gaussian);
+    }
+
+    /**
+     * Decodes a page to its bitmap: one bit per pixel, 1 black, rows padded to whole bytes (see
+     * {@link Bitmap#getByteArray()} and {@link Bitmap#getRowStride()}).
+     * <p>
+     * This is the data {@link #read(int, ImageReadParam)} builds its image from, without the copy into a raster.
+     * Callers that reduce or convert the page themselves, such as a PDF renderer drawing it far smaller than its
+     * size, can work from it directly. The bitmap is cached and shared with later reads of the same page: treat it
+     * as read-only.
+     *
+     * @param imageIndex 0 based page index.
+     * @return the page's bitmap.
+     * @throws IOException if the input wasn't set or the page can't be decoded.
+     * @throws IndexOutOfBoundsException if the page doesn't exist at that index.
+     */
+    public Bitmap readBitmap(int imageIndex) throws IOException
+    {
         JBIG2Page page = getPage(imageIndex);
 
         Bitmap pageBitmap = (Bitmap) CacheFactory.getCache().get(page);
@@ -182,7 +201,7 @@ public class JBIG2ImageReader extends ImageReader
             }
         }
 
-        return Bitmaps.asBufferedImage(pageBitmap, param, FilterType.Gaussian);
+        return pageBitmap;
     }
 
     @Override
@@ -199,24 +218,7 @@ public class JBIG2ImageReader extends ImageReader
             param = getDefaultReadParam(imageIndex);
         }
 
-        JBIG2Page page = getPage(imageIndex);
-
-        Bitmap pageBitmap = (Bitmap) CacheFactory.getCache().get(page);
-        if (pageBitmap == null)
-        {
-            try
-            {
-                pageBitmap = page.getBitmap();
-                CacheFactory.getCache().put(page, pageBitmap, pageBitmap.getLength());
-                page.clearPageData();
-            }
-            catch (JBIG2Exception e)
-            {
-                throw new IOException(e.getMessage());
-            }
-        }
-
-        return Bitmaps.asRaster(pageBitmap, param, FilterType.Gaussian);
+        return Bitmaps.asRaster(readBitmap(imageIndex), param, FilterType.Gaussian);
     }
 
     /**
