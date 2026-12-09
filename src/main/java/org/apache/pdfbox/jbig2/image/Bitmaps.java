@@ -549,8 +549,8 @@ public class Bitmaps
         final int firstByte = dstX0 >> 3;
         final int lastByte = (dstX1 - 1) >> 3;
         // destination byte b takes source pixels from 8 * b - x: byte firstSrcByte onwards, shifted by bitShift
-        final int firstSrcByte = Math.floorDiv(firstByte * 8 - x, 8);
-        final int bitShift = Math.floorMod(-x, 8);
+        final int firstSrcByte = (firstByte * 8 - x) >> 3;
+        final int bitShift = (-x) & 7;
         // only the pixels in range change: the edges of the first and last bytes are masked
         final int firstMask = 0xff >> (dstX0 & 7);
         final int lastMask = (0xff << (7 - ((dstX1 - 1) & 7))) & 0xff;
