@@ -535,9 +535,9 @@ public class Bitmaps
             CombinationOperator combinationOperator)
     {
         // the source pixels that land in the destination, as a half-open range on each axis
-        final int srcX0 = Math.max(0, -x);
+        final int srcX0 = (int) Math.min(src.getWidth(), Math.max(0L, -(long) x));
         final int srcX1 = (int) Math.min(src.getWidth(), (long) dst.getWidth() - x);
-        final int srcY0 = Math.max(0, -y);
+        final int srcY0 = (int) Math.min(src.getHeight(), Math.max(0L, -(long) y));
         final int srcY1 = (int) Math.min(src.getHeight(), (long) dst.getHeight() - y);
         if (srcX0 >= srcX1 || srcY0 >= srcY1)
         {
